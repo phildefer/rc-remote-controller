@@ -12,6 +12,8 @@
 
 LOG_MODULE_REGISTER(display_services, CONFIG_LOG_DEFAULT_LEVEL);
 
+const struct device *panel = DEVICE_DT_GET(DT_NODELABEL(panel));
+
 static int schedule_timeout_locked(struct display_idle_service *service)
 {
 	int rc = k_work_reschedule(&service->timeout_work,
@@ -33,7 +35,20 @@ static void display_idle_timeout(struct k_work *work)
 		return;
 	}
 
+	rc = display_set_brightness(panel, 0);
+
+	if (rc < 0) {
+		LOG_ERR("Failed to set display brightness to 0 (%d)", rc);
+		k_mutex_unlock(&service->lock);
+		return;
+	}
+
 	rc = display_blanking_on(service->display);
+	if (rc < 0) {
+		LOG_ERR("Failed to blank display panel (%d)", rc);
+		k_mutex_unlock(&service->lock);
+		return;
+	}
 	
 	service->state = DISPLAY_IDLE_STATE_OFF;
 	LOG_INF("Display panel blanked after inactivity");
@@ -74,6 +89,11 @@ int display_idle_service_start(struct display_idle_service *service)
 	service->running = true;
 	rc = schedule_timeout_locked(service);
 	if (rc < 0) {
+		service->running = false;
+	}
+	rc = display_set_brightness(panel, 70);
+	if (rc < 0) {
+		LOG_ERR("Failed to set display brightness to 70 (%d)", rc);
 		service->running = false;
 	}
 	k_mutex_unlock(&service->lock);
@@ -151,6 +171,14 @@ int display_touch_wake_service_on_touch(
 	}
 
 	if (idle_service->state == DISPLAY_IDLE_STATE_OFF) {
+		rc = display_set_brightness(panel, 70);
+		if (rc < 0) {
+			LOG_ERR("Failed to set display brightness to 70 (%d)", rc);
+			k_mutex_unlock(&idle_service->lock);
+			return rc;
+		}
+
+
 		rc = display_blanking_off(idle_service->display);
 		if (rc < 0) {
 			LOG_ERR("Failed to restore display (%d)", rc);
